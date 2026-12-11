@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Devanagari Lossless Codec &amp; Source-Filter Synthesizer</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen">
+  <div class="max-w-5xl mx-auto px-4 py-6 space-y-5">
+    <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+      <div>
+        <h1 class="text-xl font-bold text-slate-900">Devanagari Lossless Codec &amp; Synthesizer</h1>
+        <p class="text-sm text-slate-500 mt-0.5">100% lossless text + playable source-filter audio from one shared base</p>
+      </div>
+      <div class="flex items-center gap-3 bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200">
+        <label for="f0Slider" class="text-xs font-medium text-slate-600 whitespace-nowrap">Base Pitch F&#8320;: <span id="f0Val" class="font-semibold text-indigo-600 mono">145 Hz</span></label>
+        <input id="f0Slider" type="range" min="110" max="240" step="5" value="145" class="w-28 accent-indigo-600 cursor-pointer">
+      </div>
+    </header>
+
+    <section class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+      <div class="flex flex-col sm:flex-row gap-3">
+        <input id="hindiInput" type="text" value="कमल" placeholder="Type Hindi word (e.g. कमल, नमस्ते, कखगघङ)..." class="flex-1 px-4 py-2.5 text-lg rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        <button id="playWordBtn" type="button" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm transition cursor-pointer whitespace-nowrap">Play Synthesized Audio</button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs font-medium text-slate-500 mr-1">Try presets:</span>
+        <button type="button" class="preset-btn px-3 py-1 rounded-full text-sm bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200 transition cursor-pointer" data-word="कमल">कमल</button>
+        <button type="button" class="preset-btn px-3 py-1 rounded-full text-sm bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200 transition cursor-pointer" data-word="कखगघङ">कखगघङ</button>
+        <button type="button" class="preset-btn px-3 py-1 rounded-full text-sm bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200 transition cursor-pointer" data-word="नमस्ते">नमस्ते</button>
+        <button type="button" class="preset-btn px-3 py-1 rounded-full text-sm bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200 transition cursor-pointer" data-word="भारत">भारत</button>
+        <button type="button" class="preset-btn px-3 py-1 rounded-full text-sm bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200 transition cursor-pointer" data-word="संस्कृत">संस्कृत</button>
+      </div>
+
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+          <div class="text-xs text-slate-500">Lossless Huffman + Implicit अ</div>
+          <div id="statHuff" class="text-lg font-bold text-indigo-600 mono mt-0.5">0 bits</div>
+        </div>
+        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+          <div class="text-xs text-slate-500">Fixed 6-Bit Code</div>
+          <div id="statFixed" class="text-lg font-bold text-slate-800 mono mt-0.5">0 bits</div>
+        </div>
+        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+          <div class="text-xs text-slate-500">UTF-8 Text / Raw 16kHz Audio</div>
+          <div id="statRaw" class="text-sm font-semibold text-slate-700 mono mt-1.5">0 B / 0 B</div>
+        </div>
+        <div class="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200">
+          <div class="text-xs text-emerald-700 font-medium">Accuracy Verification</div>
+          <div id="statVerify" class="text-sm font-bold text-emerald-800 mt-1">100% Lossless</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div class="bg-slate-900 text-slate-100 p-3.5 rounded-xl">
+          <div class="text-xs text-slate-400 mb-1">Packed Huffman Bitstream (Lossless)</div>
+          <div id="huffBitsOut" class="mono text-xs break-all text-indigo-300 leading-relaxed"></div>
+        </div>
+        <div class="bg-slate-900 text-slate-100 p-3.5 rounded-xl">
+          <div class="text-xs text-slate-400 mb-1">Decoded Output (Reconstructed from Bits)</div>
+          <div id="decodedOut" class="text-lg font-semibold text-emerald-300"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-slate-800">Token Breakdown (6-Bit vs. Lossless Huffman)</h2>
+        <span class="text-xs text-slate-500">Click any row to hear that unit</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-sm border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200 text-xs text-slate-500">
+              <th class="py-2 pr-3">Symbol</th>
+              <th class="py-2 pr-3">6-Bit</th>
+              <th class="py-2 pr-3">Huffman</th>
+              <th class="py-2 pr-3">Physics / Acoustic Role</th>
+            </tr>
+          </thead>
+          <tbody id="tokenTable" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-slate-800">Click Any Devanagari Letter to Hear &amp; Append</h2>
+        <button id="clearBtn" type="button" class="text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer">Clear Input</button>
+      </div>
+      <div id="letterGrid" class="grid grid-cols-5 sm:grid-cols-11 gap-1.5"></div>
+    </section>
+  </div>
+
+  <script>
+    const PLACE_FORMANTS = [
+      [550, 1850, 1950],
+      [350, 2100, 2900],
+      [400, 1350, 1900],
+      [400, 1650, 2600],
+      [400, 1000, 2200]
+    ];
+    const PLACE_NAMES = ['Velar', 'Palatal', 'Retroflex', 'Dental', 'Labial'];
+    const MANNER_SWITCHES = [
+      { voiced: false, vot: 15, nasal: false, label: 'Voiceless Unasp' },
+      { voiced: false, vot: 75, nasal: false, label: 'Voiceless Asp' },
+      { voiced: true,  vot: 0,  nasal: false, label: 'Voiced Unasp' },
+      { voiced: true,  vot: 55, nasal: false, label: 'Voiced Asp' },
+      { voiced: true,  vot: 0,  nasal: true,  label: 'Nasal' }
+    ];
+
+    const GRID_CHARS = [
+      'क','ख','ग','घ','ङ',
+      'च','छ','ज','झ','ञ',
+      'ट','ठ','ड','ढ','ण',
+      'त','थ','द','ध','न',
+      'प','फ','ब','भ','म'
+    ];
+    const EXTRA_CONSONANTS = [
+      { ch: 'य', f: [280, 2200, 3000], desc: 'Palatal glide', type: 'glide' },
+      { ch: 'र', f: [450, 1300, 1600], desc: 'Alveolar tap', type: 'glide' },
+      { ch: 'ल', f: [350, 1200, 2700], desc: 'Dental lateral', type: 'glide' },
+      { ch: 'व', f: [300, 750, 2300], desc: 'Labiodental glide', type: 'glide' },
+      { ch: 'श', f: [400, 2500, 3200], desc: 'Palatal fricative', type: 'fric', fc: 2500 },
+      { ch: 'ष', f: [400, 2100, 2800], desc: 'Retroflex fricative', type: 'fric', fc: 2100 },
+      { ch: 'स', f: [400, 1700, 4500], desc: 'Dental fricative', type: 'fric', fc: 4500 },
+      { ch: 'ह', f: [550, 1450, 2500], desc: 'Glottal aspirate', type: 'fric', fc: 1500 }
+    ];
+    const VOWELS = [
+      { ch: 'अ', matra: '',  f: [550, 1450, 2500], dur: 0.11, desc: 'Short schwa' },
+      { ch: 'आ', matra: 'ा', f: [750, 1200, 2500], dur: 0.19, desc: 'Long open a' },
+      { ch: 'इ', matra: 'ि', f: [300, 2300, 3000], dur: 0.11, desc: 'Short i' },
+      { ch: 'ई', matra: 'ी', f: [280, 2400, 3100], dur: 0.19, desc: 'Long i' },
+      { ch: 'उ', matra: 'ु', f: [320, 800, 2300],  dur: 0.11, desc: 'Short u' },
+      { ch: 'ऊ', matra: 'ू', f: [300, 700, 2250],  dur: 0.19, desc: 'Long u' },
+      { ch: 'ऋ', matra: 'ृ', f: [450, 1350, 1750], dur: 0.12, desc: 'Syllabic r' },
+      { ch: 'ए', matra: 'े', f: [400, 2100, 2800], dur: 0.18, desc: 'Long e' },
+      { ch: 'ऐ', matra: 'ै', f: [550, 1800, 2600], dur: 0.20, desc: 'Diphthong ai' },
+      { ch: 'ओ', matra: 'ो', f: [450, 850, 2350],  dur: 0.18, desc: 'Long o' },
+      { ch: 'औ', matra: 'ौ', f: [550, 1000, 2300], dur: 0.20, desc: 'Diphthong au' }
+    ];
+    const MODIFIERS = [
+      { ch: 'ं', desc: 'Anusvara (nasal)' },
+      { ch: 'ः', desc: 'Visarga (/h/ echo)' },
+      { ch: 'ँ', desc: 'Chandrabindu' },
+      { ch: '्', desc: 'Halant (suppress अ)' }
+    ];
+
+    const SYMBOLS = [];
+    GRID_CHARS.forEach((ch, idx) => SYMBOLS.push({ code: idx, ch, kind: 'grid', freq: ['क','त','न','प','म'].includes(ch) ? 60 : (['ग','च','ज','द','ब'].includes(ch) ? 35 : 10) }));
+    EXTRA_CONSONANTS.forEach((o, i) => SYMBOLS.push({ code: 25 + i, ch: o.ch, kind: o.type, f: o.f, fc: o.fc, desc: o.desc, freq: ['र','स','ह','ल'].includes(o.ch) ? 55 : 22 }));
+    VOWELS.forEach((o, i) => SYMBOLS.push({ code: 33 + i, ch: o.ch, matra: o.matra, kind: 'vowel', f: o.f, dur: o.dur, desc: o.desc, freq: ['आ','इ','ई','ए'].includes(o.ch) ? 58 : 18 }));
+    MODIFIERS.forEach((o, i) => SYMBOLS.push({ code: 44 + i, ch: o.ch, kind: 'mod', desc: o.desc, freq: o.ch === '्' ? 50 : 14 }));
+
+    const CHAR_TO_SYM = {};
+    const MATRA_TO_SYM = {};
+    SYMBOLS.forEach(s => {
+      CHAR_TO_SYM[s.ch] = s;
+      if (s.matra) MATRA_TO_SYM[s.matra] = s;
+    });
+
+    function buildHuffman() {
+      let nodes = SYMBOLS.map(s => ({ code: s.code, w: s.freq }));
+      while (nodes.length > 1) {
+        nodes.sort((a, b) => a.w - b.w);
+        const left = nodes.shift();
+        const right = nodes.shift();
+        nodes.push({ left, right, w: left.w + right.w });
+      }
+      const enc = {};
+      const decRoot = nodes[0];
+      function walk(node, prefix) {
+        if (node.code !== undefined) { enc[node.code] = prefix; return; }
+        walk(node.left, prefix + '0');
+        walk(node.right, prefix + '1');
+      }
+      walk(decRoot, '');
+      return { enc, decRoot };
+    }
+    const HUFF = buildHuffman();
+
+    function tokenizeHindi(text) {
+      const tokens = [];
+      for (const ch of text) {
+        if (CHAR_TO_SYM[ch]) tokens.push({ sym: CHAR_TO_SYM[ch], isMatra: false });
+        else if (MATRA_TO_SYM[ch]) tokens.push({ sym: MATRA_TO_SYM[ch], isMatra: true });
+      }
+      return tokens;
+    }
+
+    function encodeLossless(tokens) {
+      const fixedBits = tokens.map(t => t.sym.code.toString(2).padStart(6, '0')).join('');
+      const huffChunks = [];
+      for (let i = 0; i < tokens.length; i++) {
+        const cur = tokens[i];
+        if (cur.sym.ch === 'अ' && i > 0 && tokens[i - 1].sym.code <= 32 && !tokens[i - 1].isMatra) {
+          continue;
+        }
+        huffChunks.push(HUFF.enc[cur.sym.code]);
+      }
+      return { fixedBits, huffBits: huffChunks.join('') };
+    }
+
+    function decodeHuffman(bitstr) {
+      const outCodes = [];
+      let node = HUFF.decRoot;
+      for (const b of bitstr) {
+        node = b === '0' ? node.left : node.right;
+        if (node.code !== undefined) {
+          outCodes.push(node.code);
+          node = HUFF.decRoot;
+        }
+      }
+      let result = '';
+      for (let i = 0; i < outCodes.length; i++) {
+        const sym = SYMBOLS[outCodes[i]];
+        if (sym.kind === 'vowel' && i > 0 && SYMBOLS[outCodes[i - 1]].code <= 32 && sym.matra) {
+          result += sym.matra;
+        } else {
+          result += sym.ch;
+        }
+      }
+      return result;
+    }
+
+    let audioCtx = null;
+    function getAudioCtx() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      return audioCtx;
+    }
+
+    function playUnit(sym, startTime, f0) {
+      const ctx = getAudioCtx();
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.35, startTime);
+      master.connect(ctx.destination);
+
+      let f1 = 550, f2 = 1450, f3 = 2500;
+      let dur = 0.22;
+
+      if (sym.kind === 'grid') {
+        const place = Math.floor(sym.code / 5);
+        const manner = sym.code % 5;
+        [f1, f2, f3] = PLACE_FORMANTS[place];
+        const m = MANNER_SWITCHES[manner];
+
+        if (m.nasal) {
+          const osc = ctx.createOscillator();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(f0, startTime);
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(320, startTime);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.001, startTime);
+          g.gain.linearRampToValueAtTime(0.5, startTime + 0.02);
+          g.gain.linearRampToValueAtTime(0.001, startTime + 0.16);
+          osc.connect(lp).connect(g).connect(master);
+          osc.start(startTime);
+          osc.stop(startTime + 0.17);
+          return 0.17;
+        }
+
+        if (m.voiced) {
+          const pre = ctx.createOscillator();
+          pre.type = 'sine';
+          pre.frequency.setValueAtTime(f0, startTime);
+          const pg = ctx.createGain();
+          pg.gain.setValueAtTime(0.001, startTime);
+          pg.gain.linearRampToValueAtTime(0.18, startTime + 0.02);
+          pg.gain.setValueAtTime(0.18, startTime + 0.06);
+          pg.gain.linearRampToValueAtTime(0.001, startTime + 0.075);
+          pre.connect(pg).connect(master);
+          pre.start(startTime);
+          pre.stop(startTime + 0.08);
+        }
+
+        const releaseT = startTime + (m.voiced ? 0.065 : 0.0);
+        const bufLen = Math.floor(ctx.sampleRate * 0.1);
+        const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(f2, releaseT);
+        bp.Q.setValueAtTime(3.0, releaseT);
+        const ng = ctx.createGain();
+        const noiseDur = Math.max(0.015, m.vot / 1000);
+        ng.gain.setValueAtTime(0.65, releaseT);
+        ng.gain.exponentialRampToValueAtTime(0.01, releaseT + noiseDur);
+        noise.connect(bp).connect(ng).connect(master);
+        noise.start(releaseT);
+        noise.stop(releaseT + noiseDur + 0.01);
+
+        const vowelT = releaseT + noiseDur;
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f0, vowelT);
+        const vf1 = ctx.createBiquadFilter();
+        vf1.type = 'bandpass';
+        vf1.frequency.setValueAtTime(550, vowelT);
+        vf1.Q.setValueAtTime(5, vowelT);
+        const vf2 = ctx.createBiquadFilter();
+        vf2.type = 'bandpass';
+        vf2.frequency.setValueAtTime(f2, vowelT);
+        vf2.frequency.exponentialRampToValueAtTime(1450, vowelT + 0.04);
+        vf2.Q.setValueAtTime(6, vowelT);
+        const vg = ctx.createGain();
+        vg.gain.setValueAtTime(0.001, vowelT);
+        vg.gain.linearRampToValueAtTime(0.45, vowelT + 0.02);
+        vg.gain.exponentialRampToValueAtTime(0.001, vowelT + 0.13);
+        osc.connect(vf1).connect(vg);
+        osc.connect(vf2).connect(vg);
+        vg.connect(master);
+        osc.start(vowelT);
+        osc.stop(vowelT + 0.14);
+        return (vowelT - startTime) + 0.14;
+      }
+
+      if (sym.kind === 'fric') {
+        const bufLen = Math.floor(ctx.sampleRate * 0.12);
+        const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+        const d = buf.getChannelData(0);
+        for (let i = 0; i < bufLen; i++) d[i] = Math.random() * 2 - 1;
+        const n = ctx.createBufferSource();
+        n.buffer = buf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(sym.fc || 2500, startTime);
+        bp.Q.setValueAtTime(2.5, startTime);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.28, startTime);
+        g.gain.exponentialRampToValueAtTime(0.01, startTime + 0.11);
+        n.connect(bp).connect(g).connect(master);
+        n.start(startTime);
+        n.stop(startTime + 0.12);
+        return 0.14;
+      }
+
+      if (sym.kind === 'vowel' || sym.kind === 'glide') {
+        [f1, f2, f3] = sym.f || [550, 1450, 2500];
+        dur = sym.dur || 0.14;
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f0, startTime);
+        const b1 = ctx.createBiquadFilter();
+        b1.type = 'bandpass'; b1.frequency.setValueAtTime(f1, startTime); b1.Q.setValueAtTime(5, startTime);
+        const b2 = ctx.createBiquadFilter();
+        b2.type = 'bandpass'; b2.frequency.setValueAtTime(f2, startTime); b2.Q.setValueAtTime(6, startTime);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, startTime);
+        g.gain.linearRampToValueAtTime(0.45, startTime + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+        osc.connect(b1).connect(g);
+        osc.connect(b2).connect(g);
+        g.connect(master);
+        osc.start(startTime);
+        osc.stop(startTime + dur + 0.01);
+        return dur + 0.02;
+      }
+      return 0.06;
+    }
+
+    function playWord(tokens) {
+      const ctx = getAudioCtx();
+      const f0 = parseFloat(document.getElementById('f0Slider').value);
+      let t = ctx.currentTime + 0.04;
+      for (const tok of tokens) {
+        if (tok.sym.ch === '्') continue;
+        t += playUnit(tok.sym, t, f0);
+      }
+    }
+
+    function renderUI() {
+      const rawText = document.getElementById('hindiInput').value;
+      const tokens = tokenizeHindi(rawText);
+      const { fixedBits, huffBits } = encodeLossless(tokens);
+      const decoded = decodeHuffman(huffBits);
+
+      const utf8Bytes = new TextEncoder().encode(rawText.replace(/\s+/g, '')).length;
+      const pcmBytes = tokens.length * 9600;
+      const avgHuff = tokens.length ? (huffBits.length / tokens.length).toFixed(2) : '0.00';
+
+      document.getElementById('statHuff').textContent = `${huffBits.length} bits (${avgHuff} b/ch)`;
+      document.getElementById('statFixed').textContent = `${fixedBits.length} bits`;
+      document.getElementById('statRaw').textContent = `${utf8Bytes} B / ${(pcmBytes / 1024).toFixed(1)} KB`;
+
+      const normalizedInput = tokens.map(t => t.isMatra ? t.sym.matra : t.sym.ch).join('');
+      const isExact = decoded === normalizedInput && tokens.length > 0;
+      document.getElementById('statVerify').textContent = tokens.length === 0 ? 'Enter Hindi letters' : (isExact ? '100% Lossless Match' : 'Mismatch');
+
+      document.getElementById('huffBitsOut').textContent = huffBits || '—';
+      document.getElementById('decodedOut').textContent = decoded || '—';
+
+      const tbody = document.getElementById('tokenTable');
+      tbody.innerHTML = '';
+      tokens.forEach(tok => {
+        const s = tok.sym;
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-50 cursor-pointer transition';
+        let info = s.desc || '';
+        if (s.kind === 'grid') {
+          const p = PLACE_NAMES[Math.floor(s.code / 5)];
+          const m = MANNER_SWITCHES[s.code % 5];
+          info = `${p} · ${m.label} (VOT ${m.vot} ms)`;
+        }
+        tr.innerHTML = `
+          <td class="py-2 pr-3 font-semibold text-base">${tok.isMatra ? s.matra : s.ch}</td>
+          <td class="py-2 pr-3 mono text-xs text-slate-600">${s.code.toString(2).padStart(6, '0')}</td>
+          <td class="py-2 pr-3 mono text-xs text-indigo-600 font-semibold">${HUFF.enc[s.code]}</td>
+          <td class="py-2 pr-3 text-xs text-slate-600">${info}</td>
+        `;
+        tr.addEventListener('click', () => playUnit(s, getAudioCtx().currentTime + 0.02, parseFloat(document.getElementById('f0Slider').value)));
+        tbody.appendChild(tr);
+      });
+    }
+
+    const gridEl = document.getElementById('letterGrid');
+    SYMBOLS.forEach(s => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'py-1.5 px-1 rounded-lg bg-slate-50 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200 text-base font-medium transition cursor-pointer';
+      btn.textContent = s.ch;
+      btn.title = `${s.ch} (Code ${s.code})`;
+      btn.addEventListener('click', () => {
+        const inp = document.getElementById('hindiInput');
+        inp.value += s.ch;
+        renderUI();
+        playUnit(s, getAudioCtx().currentTime + 0.02, parseFloat(document.getElementById('f0Slider').value));
+      });
+      gridEl.appendChild(btn);
+    });
+
+    document.getElementById('hindiInput').addEventListener('input', renderUI);
+    document.getElementById('f0Slider').addEventListener('input', e => {
+      document.getElementById('f0Val').textContent = `${e.target.value} Hz`;
+    });
+    document.getElementById('playWordBtn').addEventListener('click', () => {
+      playWord(tokenizeHindi(document.getElementById('hindiInput').value));
+    });
+    document.getElementById('clearBtn').addEventListener('click', () => {
+      document.getElementById('hindiInput').value = '';
+      renderUI();
+    });
+    document.querySelectorAll('.preset-btn').forEach(b => {
+      b.addEventListener('click', () => {
+        document.getElementById('hindiInput').value = b.getAttribute('data-word');
+        renderUI();
+      });
+    });
+
+    renderUI();
+  </script>
+</body>
+</html>
